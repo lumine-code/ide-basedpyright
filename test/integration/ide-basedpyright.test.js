@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const specDirectory = require("node:path").resolve(__dirname, "../../spec");
 const { serverContext } = require("../../spec/helpers/server-context");
 const fs = require("fs");
@@ -199,11 +198,7 @@ describe("ide-basedpyright IPython source service", () => {
     const item = editor("source.python.ipy", "mixed.ipy");
     const signal = new AbortController().signal;
     assert.equal(await adapter.getDocumentProjection(item, { signal }), snapshot);
-    assert.ok(
-      second.project.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [item, { signal }]),
-      ),
-    );
+    globalThis.assertCalledWith(second.project, item, { signal });
     assert.equal(first.project.mock.callCount(), 0);
   });
   it("refuses unavailable or stale projections rather than forwarding mixed source", async () => {
@@ -422,10 +417,7 @@ describe("ide-basedpyright shared server resolution", () => {
     await assert.rejects(resolveWithContext(context, ""), {
       message: "The managed installation is corrupt.",
     });
-    assert.deepEqual(
-      getManagedServer.mock.calls.map((call) => call.arguments),
-      [[]],
-    );
+    assert.deepEqual(globalThis.callArgs(getManagedServer), [[]]);
   });
 
   it("preserves an unavailable selection as null", async () => {
