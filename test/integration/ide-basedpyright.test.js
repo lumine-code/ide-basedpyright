@@ -1,12 +1,19 @@
-const { serverContext } = require("./helpers/server-context");
+const { describe, beforeEach, afterEach, it, mock } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const specDirectory = require("node:path").resolve(__dirname, "../../spec");
+const { serverContext } = require("../../spec/helpers/server-context");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { resolveServer: resolveServerWithContext, managedServer } = require("../lib/server");
+const { resolveServer: resolveServerWithContext, managedServer } = require("../../lib/server");
 const resolveServer = (configuredPath, managedServer = null) =>
-  resolveServerWithContext(serverContext({ rootPath: __dirname, managedServer }), configuredPath);
+  resolveServerWithContext(
+    serverContext({ rootPath: specDirectory, managedServer }),
+    configuredPath,
+  );
 
-const main = require("../lib/main");
+const main = require("../../lib/main");
 
 const register = () => {
   let adapter;
@@ -45,8 +52,8 @@ describe("ide-basedpyright documentation projections", () => {
         text: "\n>>> print(1)\n1",
         ...context,
       });
-      expect(projection.scopeName).toBe("source.python");
-      expect(projection.text).toBe("\nprint(1)\n");
+      assert.equal(projection.scopeName, "source.python");
+      assert.equal(projection.text, "\nprint(1)\n");
     }
   });
 
@@ -57,9 +64,10 @@ describe("ide-basedpyright documentation projections", () => {
       { scopeName: "text.plain", language: "text" },
       { language: "unknown" },
     ]) {
-      expect(
+      assert.equal(
         adapter.getDocumentationCodeBlockProjection({ text: ">>> reverse [1, 2, 3]", ...context }),
-      ).toBeNull();
+        null,
+      );
     }
   });
 
@@ -73,9 +81,10 @@ describe("ide-basedpyright documentation projections", () => {
       "value >>> 1",
       "(function) def example() -> None",
     ]) {
-      expect(
+      assert.equal(
         adapter.getDocumentationCodeBlockProjection({ text, scopeName: "source.python" }),
-      ).toBeNull();
+        null,
+      );
     }
   });
 
@@ -83,65 +92,70 @@ describe("ide-basedpyright documentation projections", () => {
     const text =
       "  >>> for item in [1, 2]:\r\n  ...     print(item)\r\n  1\r\n  ... output\r\n  >>> done = True\r\n";
     const projection = adapter.getDocumentationCodeBlockProjection({ text });
-    expect(projection.text).toBe("for item in [1, 2]:\n    print(item)\n\n\ndone = True\n");
+    assert.equal(projection.text, "for item in [1, 2]:\n    print(item)\n\n\ndone = True\n");
 
     const prompts = projection.regions.filter((region) => region.scopes);
-    expect(prompts.map(({ start, end }) => text.slice(start, end))).toEqual([">>>", "...", ">>>"]);
+    assert.deepEqual(
+      prompts.map(({ start, end }) => text.slice(start, end)),
+      [">>>", "...", ">>>"],
+    );
     for (const prompt of prompts)
-      expect(prompt.scopes).toEqual(["source.python", "punctuation.definition.prompt.python"]);
+      assert.deepEqual(prompt.scopes, ["source.python", "punctuation.definition.prompt.python"]);
 
     const input = projection.regions.filter((region) => region.projectedStart !== undefined);
-    expect(input.map(({ start, end }) => text.slice(start, end))).toEqual([
-      "for item in [1, 2]:",
-      "    print(item)",
-      "done = True",
-    ]);
+    assert.deepEqual(
+      input.map(({ start, end }) => text.slice(start, end)),
+      ["for item in [1, 2]:", "    print(item)", "done = True"],
+    );
     for (const region of input)
-      expect(
+      assert.equal(
         projection.text.slice(
           region.projectedStart,
           region.projectedStart + region.end - region.start,
         ),
-      ).toBe(text.slice(region.start, region.end));
+        text.slice(region.start, region.end),
+      );
 
     for (const output of ["  1", "  ... output"]) {
       const start = text.indexOf(output);
-      expect(
+      assert.equal(
         projection.regions.some(
           (region) => region.start < start + output.length && region.end > start,
         ),
-      ).toBe(false);
+        false,
+      );
     }
   });
 
   it("stops continuations at output and resumes only at a matching primary prompt", () => {
     const text = "\t>>> first = 1\n ... wrong_indent\n\t... output\n\t>>> second = 2";
     const projection = adapter.getDocumentationCodeBlockProjection({ text });
-    expect(projection.text).toBe("first = 1\n\n\nsecond = 2");
-    expect(
+    assert.equal(projection.text, "first = 1\n\n\nsecond = 2");
+    assert.deepEqual(
       projection.regions
         .filter((region) => region.scopes)
         .map(({ start, end }) => text.slice(start, end)),
-    ).toEqual([">>>", ">>>"]);
+      [">>>", ">>>"],
+    );
   });
 
   it("lets the syntax owner reject a projection that produces no parsed input", async () => {
-    jasmine.useRealClock();
     await lumine.packages.activatePackage("language-python");
     const ide = await lumine.packages.loadPackage("ide");
     const { renderDocumentationCodeBlock } = require(
       require("node:path").join(ide.path, "lib/documentation-code-block"),
     );
     const projection = adapter.getDocumentationCodeBlockProjection({ text: ">>>\n..." });
-    expect(projection.text).toBe("\n");
-    expect(
+    assert.equal(projection.text, "\n");
+    assert.equal(
       await renderDocumentationCodeBlock({ text: ">>>\n...", scopeName: "source.python" }, adapter),
-    ).toBeNull();
+      null,
+    );
     const rendered = await renderDocumentationCodeBlock(
       { text: ">>> 1", scopeName: "source.python" },
       adapter,
     );
-    expect(rendered?.textContent).toBe(">>> 1");
+    assert.equal(rendered?.textContent, ">>> 1");
   });
 });
 
@@ -156,10 +170,10 @@ describe("ide-basedpyright IPython source service", () => {
   });
   it("uses the selected grammar rather than the filename to request IPython projections", () => {
     const { adapter } = register();
-    expect(adapter.needsDocumentTransform(editor("source.python", "plain.py"))).toBe(false);
-    expect(adapter.needsDocumentTransform(editor("source.python.ipy", "mixed.ipy"))).toBe(true);
-    expect(adapter.needsDocumentTransform(editor("source.python", "mixed.ipy"))).toBe(false);
-    expect(adapter.needsDocumentTransform(editor("source.python.ipy", "mixed.py"))).toBe(true);
+    assert.equal(adapter.needsDocumentTransform(editor("source.python", "plain.py")), false);
+    assert.equal(adapter.needsDocumentTransform(editor("source.python.ipy", "mixed.ipy")), true);
+    assert.equal(adapter.needsDocumentTransform(editor("source.python", "mixed.ipy")), false);
+    assert.equal(adapter.needsDocumentTransform(editor("source.python.ipy", "mixed.py")), true);
   });
   it("uses root scopes before falling back to an unclassified IPython filename", () => {
     const { adapter } = register();
@@ -167,16 +181,16 @@ describe("ide-basedpyright IPython source service", () => {
       getRootScopeDescriptor: () => ({ getScopesArray: () => scopes }),
       getPath: () => "mixed.ipy",
     });
-    expect(adapter.needsDocumentTransform(scoped(["source.python"]))).toBe(false);
-    expect(adapter.needsDocumentTransform(scoped(["source.python.ipy"]))).toBe(true);
-    expect(adapter.needsDocumentTransform({ getPath: () => "mixed.ipy" })).toBe(true);
+    assert.equal(adapter.needsDocumentTransform(scoped(["source.python"])), false);
+    assert.equal(adapter.needsDocumentTransform(scoped(["source.python.ipy"])), true);
+    assert.equal(adapter.needsDocumentTransform({ getPath: () => "mixed.ipy" }), true);
   });
   it("does not let disposal of an older provider remove its replacement", async () => {
-    const first = { isApplicable: () => true, project: jasmine.createSpy("old projection") };
+    const first = { isApplicable: () => true, project: mock.fn() };
     const snapshot = { text: "value = 1", isCurrent: () => true };
     const second = {
       isApplicable: () => true,
-      project: jasmine.createSpy("current projection").and.resolveTo(snapshot),
+      project: mock.fn(async () => snapshot),
     };
     const old = main.consumeIPythonSource(first);
     leases.push(old, main.consumeIPythonSource(second));
@@ -184,45 +198,50 @@ describe("ide-basedpyright IPython source service", () => {
     const { adapter } = register();
     const item = editor("source.python.ipy", "mixed.ipy");
     const signal = new AbortController().signal;
-    expect(await adapter.getDocumentProjection(item, { signal })).toBe(snapshot);
-    expect(second.project).toHaveBeenCalledWith(item, { signal });
-    expect(first.project).not.toHaveBeenCalled();
+    assert.equal(await adapter.getDocumentProjection(item, { signal }), snapshot);
+    assert.ok(
+      second.project.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [item, { signal }]),
+      ),
+    );
+    assert.equal(first.project.mock.callCount(), 0);
   });
   it("refuses unavailable or stale projections rather than forwarding mixed source", async () => {
     const { adapter } = register();
     const item = editor("source.python.ipy", "mixed.ipy");
-    await expectAsync(adapter.getDocumentProjection(item)).toBeRejected();
+    await assert.rejects(adapter.getDocumentProjection(item));
     leases.push(
       main.consumeIPythonSource({
         isApplicable: () => true,
         project: async () => ({ text: "hidden", isCurrent: () => false }),
       }),
     );
-    await expectAsync(adapter.getDocumentProjection(item)).toBeRejected();
+    await assert.rejects(adapter.getDocumentProjection(item));
   });
 });
 
 describe("ide-basedpyright server resolution", () => {
   it("prefers the configured path", async () => {
     const launch = await resolveServer(process.execPath);
-    expect(launch.command).toBe(process.execPath);
-    expect(launch.args[0]).toBe("--stdio");
-    expect(launch.args[1]).toMatch(/^--cancellationReceive=file:[0-9a-f]{42}$/);
-    expect(launch.fileCancellationFolder).toBe(
+    assert.equal(launch.command, process.execPath);
+    assert.equal(launch.args[0], "--stdio");
+    assert.match(launch.args[1], /^--cancellationReceive=file:[0-9a-f]{42}$/);
+    assert.equal(
+      launch.fileCancellationFolder,
       path.join(os.tmpdir(), "python-languageserver-cancellation", launch.args[1].split(":")[1]),
     );
   });
   it("falls back to the bundled server module", async () => {
     const launch = await resolveServer("");
-    expect(launch.command).toBe(process.execPath);
-    expect(fs.existsSync(launch.args[0])).toBe(true);
-    expect(launch.args[2]).toMatch(/^--cancellationReceive=file:[0-9a-f]{42}$/);
-    expect(launch.env.ELECTRON_RUN_AS_NODE).toBe("1");
+    assert.equal(launch.command, process.execPath);
+    assert.equal(fs.existsSync(launch.args[0]), true);
+    assert.match(launch.args[2], /^--cancellationReceive=file:[0-9a-f]{42}$/);
+    assert.equal(launch.env.ELECTRON_RUN_AS_NODE, "1");
   });
 
   it("gives concurrent servers separate cancellation channels", async () => {
     const [first, second] = await Promise.all([resolveServer(""), resolveServer("")]);
-    expect(first.fileCancellationFolder).not.toBe(second.fileCancellationFolder);
+    assert.notEqual(first.fileCancellationFolder, second.fileCancellationFolder);
   });
 
   it("launches a managed copy the same way as the bundled one", async () => {
@@ -231,23 +250,23 @@ describe("ide-basedpyright server resolution", () => {
       version: "1.40.999",
     };
     const launch = await resolveServer("", managed);
-    expect(launch.command).toBe(process.execPath);
-    expect(launch.args[0]).toBe(managed.modulePath);
-    expect(launch.env.ELECTRON_RUN_AS_NODE).toBe("1");
-    expect(launch.version).toBe("1.40.999");
+    assert.equal(launch.command, process.execPath);
+    assert.equal(launch.args[0], managed.modulePath);
+    assert.equal(launch.env.ELECTRON_RUN_AS_NODE, "1");
+    assert.equal(launch.version, "1.40.999");
   });
 
   it("returns to the server this package ships once the managed copy is gone", async () => {
     // Uninstalling is safe precisely because this floor is always there.
     const launch = await resolveServer("", null);
-    expect(fs.existsSync(launch.args[0])).toBe(true);
-    expect(launch.version).toBeUndefined();
+    assert.equal(fs.existsSync(launch.args[0]), true);
+    assert.equal(launch.version, undefined);
   });
 
   it("declares the bundled floor so uninstall is offered as a fallback", () => {
-    expect(managedServer.source).toBe("npm");
-    expect(managedServer.bundled).toBe(true);
-    expect(managedServer.packages).toEqual(["basedpyright"]);
+    assert.equal(managedServer.source, "npm");
+    assert.equal(managedServer.bundled, true);
+    assert.deepEqual(managedServer.packages, ["basedpyright"]);
   });
 });
 
@@ -270,10 +289,10 @@ describe("ide-basedpyright adapter", () => {
   });
 
   it("registers with the language-server service", () => {
-    expect(adapter.id).toBe("ide-basedpyright");
-    expect(adapter.grammarScopes).toEqual(["source.python", "source.python.ipy"]);
-    expect(adapter.settingsKeyPaths).toEqual(["ide-basedpyright"]);
-    expect(adapter.restartKeyPaths).toEqual(["ide-basedpyright.serverPath"]);
+    assert.equal(adapter.id, "ide-basedpyright");
+    assert.deepEqual(adapter.grammarScopes, ["source.python", "source.python.ipy"]);
+    assert.deepEqual(adapter.settingsKeyPaths, ["ide-basedpyright"]);
+    assert.deepEqual(adapter.restartKeyPaths, ["ide-basedpyright.serverPath"]);
   });
 
   it("keeps push diagnostics independent of the local visibility switches", () => {
@@ -292,7 +311,7 @@ describe("ide-basedpyright adapter", () => {
         scopeSelector: ".source.python.ipy",
       });
 
-      expect(adapter.getInitializationOptions()).toEqual({ disablePullDiagnostics: true });
+      assert.deepEqual(adapter.getInitializationOptions(), { disablePullDiagnostics: true });
     }
   });
 
@@ -302,53 +321,55 @@ describe("ide-basedpyright adapter", () => {
     lumine.config.set("ide-basedpyright.pythonPath", "/usr/bin/python3");
 
     const settings = adapter.getSettings();
-    expect(settings.python.pythonPath).toBe("/usr/bin/python3");
-    expect(settings.python.analysis.typeCheckingMode).toBe("strict");
-    expect(settings.python.analysis.extraPaths).toEqual(["src", "vendor"]);
+    assert.equal(settings.python.pythonPath, "/usr/bin/python3");
+    assert.equal(settings.python.analysis.typeCheckingMode, "strict");
+    assert.deepEqual(settings.python.analysis.extraPaths, ["src", "vendor"]);
     // The server pulls both spellings of both sections; every answer must
     // agree with what was pushed.
-    expect(adapter.getWorkspaceConfiguration("python.analysis").extraPaths).toEqual([
+    assert.deepEqual(adapter.getWorkspaceConfiguration("python.analysis").extraPaths, [
       "src",
       "vendor",
     ]);
-    expect(adapter.getWorkspaceConfiguration("python").pythonPath).toBe("/usr/bin/python3");
-    expect(adapter.getWorkspaceConfiguration("basedpyright").pythonPath).toBe("/usr/bin/python3");
-    expect(adapter.getWorkspaceConfiguration("basedpyright.analysis").extraPaths).toEqual([
+    assert.equal(adapter.getWorkspaceConfiguration("python").pythonPath, "/usr/bin/python3");
+    assert.equal(adapter.getWorkspaceConfiguration("basedpyright").pythonPath, "/usr/bin/python3");
+    assert.deepEqual(adapter.getWorkspaceConfiguration("basedpyright.analysis").extraPaths, [
       "src",
       "vendor",
     ]);
-    expect(adapter.getWorkspaceConfiguration("editor")).toBeUndefined();
+    assert.equal(adapter.getWorkspaceConfiguration("editor"), undefined);
   });
 
   it("omits an unset path rather than sending an empty one", () => {
     // Basedpyright merges what it is sent over pyrightconfig.json, so an empty
     // string or list would silently win over the project's own configuration.
     const { python } = adapter.getSettings();
-    expect("pythonPath" in python).toBe(true);
-    expect(python.pythonPath).toBeUndefined();
-    expect(python.venvPath).toBeUndefined();
-    expect(python.analysis.stubPath).toBeUndefined();
-    expect(python.analysis.extraPaths).toBeUndefined();
-    expect(python.analysis.include).toBeUndefined();
+    assert.equal("pythonPath" in python, true);
+    assert.equal(python.pythonPath, undefined);
+    assert.equal(python.venvPath, undefined);
+    assert.equal(python.analysis.stubPath, undefined);
+    assert.equal(python.analysis.extraPaths, undefined);
+    assert.equal(python.analysis.include, undefined);
     // Booleans have no empty state, so they are always sent.
-    expect(python.analysis.useLibraryCodeForTypes).toBe(true);
+    assert.equal(python.analysis.useLibraryCodeForTypes, true);
   });
 
   it("can silence the slow workspace-enumeration warning", () => {
-    expect(adapter.getWorkspaceConfiguration("basedpyright.analysis").fileEnumerationTimeout).toBe(
+    assert.equal(
+      adapter.getWorkspaceConfiguration("basedpyright.analysis").fileEnumerationTimeout,
       undefined,
     );
 
     lumine.config.set("ide-basedpyright.analysis.warnSlowFileEnumeration", false);
 
-    expect(adapter.getWorkspaceConfiguration("basedpyright.analysis").fileEnumerationTimeout).toBe(
+    assert.equal(
+      adapter.getWorkspaceConfiguration("basedpyright.analysis").fileEnumerationTimeout,
       Number.MAX_SAFE_INTEGER,
     );
   });
 });
 
 describe("ide-basedpyright features", () => {
-  const { configSchema } = require("../package.json");
+  const { configSchema } = require("../../package.json");
 
   it("offers a switch only for what Basedpyright advertises", () => {
     // Verified against the server's own initialize response, not its docs:
@@ -356,7 +377,7 @@ describe("ide-basedpyright features", () => {
     // over open-source Pyright. Its only formatting capability is the
     // brace-triggered on-type edit; it has no whole-document formatter, code
     // lens, or type hierarchy.
-    expect(Object.keys(configSchema.features.properties)).toEqual([
+    assert.deepEqual(Object.keys(configSchema.features.properties), [
       "diagnostics",
       "autocomplete",
       "hover",
@@ -375,38 +396,41 @@ describe("ide-basedpyright features", () => {
 
   it("defaults every feature on", () => {
     for (const [name, schema] of Object.entries(configSchema.features.properties))
-      expect(`${name}: ${schema.default}`).toBe(`${name}: true`);
+      assert.equal(`${name}: ${schema.default}`, `${name}: true`);
   });
 });
 
 describe("ide-basedpyright shared server resolution", () => {
   it("uses the configured server without reading an invalid managed installation", async () => {
-    const getManagedServer = jasmine
-      .createSpy("getManagedServer")
-      .and.throwError("The managed installation is corrupt.");
-    const context = serverContext({ rootPath: __dirname, getManagedServer });
-    const { resolveServer: resolveWithContext } = require("../lib/server");
+    const getManagedServer = mock.fn(() => {
+      throw new Error("The managed installation is corrupt.");
+    });
+    const context = serverContext({ rootPath: specDirectory, getManagedServer });
+    const { resolveServer: resolveWithContext } = require("../../lib/server");
     const launch = await resolveWithContext(context, process.execPath);
-    expect(launch.command).toBe(process.execPath);
-    expect(launch.version).toBeUndefined();
-    expect(getManagedServer).not.toHaveBeenCalled();
+    assert.equal(launch.command, process.execPath);
+    assert.equal(launch.version, undefined);
+    assert.equal(getManagedServer.mock.callCount(), 0);
   });
 
   it("reports an invalid managed installation before considering the bundled server", async () => {
-    const getManagedServer = jasmine
-      .createSpy("getManagedServer")
-      .and.throwError("The managed installation is corrupt.");
-    const context = serverContext({ rootPath: __dirname, getManagedServer });
-    const { resolveServer: resolveWithContext } = require("../lib/server");
-    await expectAsync(resolveWithContext(context, "")).toBeRejectedWithError(
-      "The managed installation is corrupt.",
+    const getManagedServer = mock.fn(() => {
+      throw new Error("The managed installation is corrupt.");
+    });
+    const context = serverContext({ rootPath: specDirectory, getManagedServer });
+    const { resolveServer: resolveWithContext } = require("../../lib/server");
+    await assert.rejects(resolveWithContext(context, ""), {
+      message: "The managed installation is corrupt.",
+    });
+    assert.deepEqual(
+      getManagedServer.mock.calls.map((call) => call.arguments),
+      [[]],
     );
-    expect(getManagedServer).toHaveBeenCalledOnceWith();
   });
 
   it("preserves an unavailable selection as null", async () => {
-    const { resolveServer: resolveWithContext } = require("../lib/server");
-    const resolver = { select: jasmine.createSpy("select").and.resolveTo(null) };
-    expect(await resolveWithContext({ rootPath: __dirname, resolver }, "")).toBeNull();
+    const { resolveServer: resolveWithContext } = require("../../lib/server");
+    const resolver = { select: mock.fn(async () => null) };
+    assert.equal(await resolveWithContext({ rootPath: specDirectory, resolver }, ""), null);
   });
 });

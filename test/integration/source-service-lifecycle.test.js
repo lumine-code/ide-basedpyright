@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, mock, it } = require("node:test");
+const assert = require("node:assert/strict");
 const { CompositeDisposable, Disposable } = require("lumine");
 
 describe("IPython source provider ownership", () => {
@@ -28,7 +30,7 @@ describe("IPython source provider ownership", () => {
     const snapshot = { name, isCurrent: () => true };
     return {
       isApplicable: () => true,
-      project: jasmine.createSpy(name).and.resolveTo(snapshot),
+      project: mock.fn(async () => snapshot),
       snapshot,
     };
   }
@@ -44,9 +46,9 @@ describe("IPython source provider ownership", () => {
     const first = publish(source);
     const second = publish(source);
     first.dispose();
-    expect(await adapter.getDocumentProjection(editor)).toBe(source.snapshot);
+    assert.equal(await adapter.getDocumentProjection(editor), source.snapshot);
     second.dispose();
-    await expectAsync(adapter.getDocumentProjection(editor)).toBeRejected();
+    await assert.rejects(adapter.getDocumentProjection(editor));
   });
 
   it("uses the newest distinct provider and falls back when it retires", async () => {
@@ -54,9 +56,9 @@ describe("IPython source provider ownership", () => {
     const second = provider("Second");
     publish(first);
     const newer = publish(second);
-    expect(await adapter.getDocumentProjection(editor)).toBe(second.snapshot);
+    assert.equal(await adapter.getDocumentProjection(editor), second.snapshot);
     newer.dispose();
-    expect(await adapter.getDocumentProjection(editor)).toBe(first.snapshot);
+    assert.equal(await adapter.getDocumentProjection(editor), first.snapshot);
   });
 
   it("ignores an old manual lease after reactivation with the same payload", async () => {
@@ -76,79 +78,78 @@ describe("IPython source provider ownership", () => {
       }),
     );
     old.dispose();
-    expect(await adapter.getDocumentProjection(editor)).toBe(source.snapshot);
+    assert.equal(await adapter.getDocumentProjection(editor), source.snapshot);
   });
 
   it("rejects a projection returned after its source edge retires", async () => {
     const source = provider("Late");
     let resolve;
-    source.project.and.returnValue(
-      new Promise((done) => {
-        resolve = done;
-      }),
-    );
+    const result = new Promise((done) => {
+      resolve = done;
+    });
+    source.project.mock.mockImplementation(() => result);
     const edge = publish(source);
     const pending = adapter.getDocumentProjection(editor);
     edge.dispose();
     resolve(source.snapshot);
-    await expectAsync(pending).toBeRejected();
+    await assert.rejects(pending);
   });
 
   it("keeps a pending projection valid while one shared edge remains", async () => {
     const source = provider("Shared");
     let resolve;
-    source.project.and.returnValue(
-      new Promise((done) => {
-        resolve = done;
-      }),
-    );
+    const result = new Promise((done) => {
+      resolve = done;
+    });
+    source.project.mock.mockImplementation(() => result);
     const first = publish(source);
     publish(source);
     const pending = adapter.getDocumentProjection(editor);
     first.dispose();
     resolve(source.snapshot);
-    expect(await pending).toBe(source.snapshot);
+    assert.equal(await pending, source.snapshot);
   });
 
   it("does not accept an old adapter projection after package deactivation", async () => {
     const source = provider("Late");
     let resolve;
-    source.project.and.returnValue(
-      new Promise((done) => {
-        resolve = done;
-      }),
-    );
+    const result = new Promise((done) => {
+      resolve = done;
+    });
+    source.project.mock.mockImplementation(() => result);
     publish(source);
     const pending = adapter.getDocumentProjection(editor);
     await lumine.packages.deactivatePackage("ide-basedpyright");
     resolve(source.snapshot);
-    await expectAsync(pending).toBeRejected();
+    await assert.rejects(pending);
   });
 
   it("preserves live provider errors", async () => {
     const source = provider("Failed");
-    source.project.and.rejectWith(new Error("Current source failed"));
+    const failure = new Error("Current source failed");
+    source.project.mock.mockImplementation(async () => {
+      throw failure;
+    });
     publish(source);
-    await expectAsync(adapter.getDocumentProjection(editor)).toBeRejectedWithError(
-      "Current source failed",
-    );
+    await assert.rejects(adapter.getDocumentProjection(editor), {
+      message: "Current source failed",
+    });
   });
 
   it("rejects a projection superseded by a newer source provider", async () => {
     const old = provider("Old");
     let resolve;
-    old.project.and.returnValue(
-      new Promise((done) => {
-        resolve = done;
-      }),
-    );
+    const result = new Promise((done) => {
+      resolve = done;
+    });
+    old.project.mock.mockImplementation(() => result);
     publish(old);
     const pending = adapter.getDocumentProjection(editor);
     const newer = provider("New");
     publish(newer);
     resolve(old.snapshot);
-    await expectAsync(pending).toBeRejected();
-    expect(await adapter.getDocumentProjection(editor)).toBe(newer.snapshot);
+    await assert.rejects(pending);
+    assert.equal(await adapter.getDocumentProjection(editor), newer.snapshot);
   });
 
   it("does not invoke projection work after applicability retires the provider", async () => {
@@ -158,25 +159,24 @@ describe("IPython source provider ownership", () => {
       edge.dispose();
       return true;
     };
-    await expectAsync(adapter.getDocumentProjection(editor)).toBeRejected();
-    expect(source.project).not.toHaveBeenCalled();
+    await assert.rejects(adapter.getDocumentProjection(editor));
+    assert.equal(source.project.mock.callCount(), 0);
   });
 
   it("normalizes an obsolete provider failure to unavailable projection", async () => {
     const source = provider("Retired");
     let reject;
-    source.project.and.returnValue(
-      new Promise((resolve, fail) => {
-        reject = fail;
-      }),
-    );
+    const result = new Promise((resolve, fail) => {
+      reject = fail;
+    });
+    source.project.mock.mockImplementation(() => result);
     const edge = publish(source);
     const pending = adapter.getDocumentProjection(editor);
     edge.dispose();
     reject(new Error("Obsolete source failed"));
-    await expectAsync(pending).toBeRejectedWithError(
-      "IPython source projection is unavailable for this document",
-    );
+    await assert.rejects(pending, {
+      message: "IPython source projection is unavailable for this document",
+    });
   });
 
   for (const method of ["applicability", "snapshot"]) {
@@ -189,9 +189,9 @@ describe("IPython source provider ownership", () => {
       };
       if (method === "applicability") source.isApplicable = fail;
       else source.snapshot.isCurrent = fail;
-      await expectAsync(adapter.getDocumentProjection(editor)).toBeRejectedWithError(
-        "IPython source projection is unavailable for this document",
-      );
+      await assert.rejects(adapter.getDocumentProjection(editor), {
+        message: "IPython source projection is unavailable for this document",
+      });
 
       const live = provider("Live");
       const liveFailure = () => {
@@ -200,9 +200,9 @@ describe("IPython source provider ownership", () => {
       if (method === "applicability") live.isApplicable = liveFailure;
       else live.snapshot.isCurrent = liveFailure;
       publish(live);
-      await expectAsync(adapter.getDocumentProjection(editor)).toBeRejectedWithError(
-        `Current ${method} error`,
-      );
+      await assert.rejects(adapter.getDocumentProjection(editor), {
+        message: `Current ${method} error`,
+      });
     });
   }
 });
