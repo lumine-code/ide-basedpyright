@@ -228,10 +228,16 @@ describe("ide-basedpyright server resolution", () => {
   });
   it("falls back to the bundled server module", async () => {
     const launch = await resolveServer("");
+    assert.equal(launch.pullsInitialSettings, true);
     assert.equal(launch.command, process.execPath);
     assert.equal(fs.existsSync(launch.args[0]), true);
     assert.match(launch.args[2], /^--cancellationReceive=file:[0-9a-f]{42}$/);
     assert.equal(launch.env.ELECTRON_RUN_AS_NODE, "1");
+  });
+
+  it("keeps the initial settings notification for configured servers", async () => {
+    const launch = await resolveServer(require.resolve("basedpyright/dist/pyright-langserver.js"));
+    assert.notEqual(launch.pullsInitialSettings, true);
   });
 
   it("gives concurrent servers separate cancellation channels", async () => {
@@ -245,6 +251,7 @@ describe("ide-basedpyright server resolution", () => {
       version: "1.40.999",
     };
     const launch = await resolveServer("", managed);
+    assert.notEqual(launch.pullsInitialSettings, true);
     assert.equal(launch.command, process.execPath);
     assert.equal(launch.args[0], managed.modulePath);
     assert.equal(launch.env.ELECTRON_RUN_AS_NODE, "1");

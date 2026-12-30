@@ -132,8 +132,9 @@ describe("ide-basedpyright bundled server", () => {
   it(
     "advertises and serves Basedpyright's complete shared IDE surface",
     { timeout: 60000 },
-    async () => {
+    async (t) => {
       lumine.config.set("ide-basedpyright.analysis.diagnosticMode", "workspace");
+      const readConfiguration = t.mock.method(adapter, "getWorkspaceConfiguration");
       const filePath = path.join(rootPath, "example.py");
       const source = 'answer: int = "wrong"\nanswer.bi';
       fs.writeFileSync(filePath, source);
@@ -171,6 +172,12 @@ describe("ide-basedpyright bundled server", () => {
       });
       const items = Array.isArray(completion) ? completion : completion.items;
       assert.ok(items.map(({ label }) => label).includes("bit_count"));
+      assert.ok(
+        readConfiguration.mock.calls.some(
+          (call) => call.result?.analysis?.diagnosticMode === "workspace",
+        ),
+        "the bundled server pulled the configured analysis settings",
+      );
     },
   );
 

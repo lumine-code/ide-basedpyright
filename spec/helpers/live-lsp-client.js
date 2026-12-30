@@ -100,9 +100,10 @@ class LiveLspClient extends LspTestClient {
       initializationOptions,
     });
     this.connection.sendNotification("initialized", {});
-    this.connection.sendNotification("workspace/didChangeConfiguration", {
-      settings: (await this.adapter.getSettings?.(this.configurationContext())) ?? {},
-    });
+    if (!launch.pullsInitialSettings)
+      this.connection.sendNotification("workspace/didChangeConfiguration", {
+        settings: (await this.adapter.getSettings?.(this.configurationContext())) ?? {},
+      });
     return result;
   }
 
