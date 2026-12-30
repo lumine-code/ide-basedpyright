@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const main = require("../../lib/main");
 const { LiveLspClient, fileUri } = require("../../spec/helpers/live-lsp-client");
 
 const DIAGNOSTIC_SCOPES = [".source.python", ".source.python.ipy"];
@@ -17,7 +16,7 @@ describe("ide-basedpyright bundled server", () => {
       // dynamic capability registration on a loaded Windows CI runner.
 
       rootPath = fs.mkdtempSync(path.join(os.tmpdir(), "ide-basedpyright-live-"));
-      await lumine.packages.activatePackage("ide-basedpyright");
+      const { mainModule: main } = await lumine.packages.activatePackage("ide-basedpyright");
       disposable = main.consumeIde({
         registerAdapter(registered) {
           adapter = registered;
@@ -41,6 +40,93 @@ describe("ide-basedpyright bundled server", () => {
       fs.rmSync(rootPath, { recursive: true, force: true });
     },
     { timeout: 60000 },
+  );
+
+  it(
+    "matches the bundled server's member names, priorities and resolve positions",
+    { timeout: 60000 },
+    async () => {
+      const { serverInfo } = await client.start();
+      const session = { launch: client.launch, serverInfo, state: "running" };
+      async function check(name, text, prefixes) {
+        const uri = fileUri(path.join(rootPath, "example-" + name + ".py"));
+        const lines = text.split("\n");
+        const line = lines.length - 1;
+        const column = lines[line].length;
+        const complete = (character, context) =>
+          client.request("textDocument/completion", {
+            textDocument: { uri },
+            position: { line, character },
+            context,
+          });
+        client.open(uri, text);
+        const base = await complete(column, { triggerKind: 2, triggerCharacter: "." });
+        assert.equal(base.isIncomplete, true);
+        const original = structuredClone(base.items);
+        const policy = adapter.prepareMemberCompletions(base.items, {
+          session,
+          uri,
+          position: { line, character: column },
+          prefix: "",
+        });
+        assert.equal(policy.detailsAreInformational, true);
+        let version = 1;
+        for (const prefix of prefixes) {
+          const position = { line, character: column + prefix.length };
+          const refined = policy.refine(prefix);
+          await client.change(uri, text + prefix, ++version);
+          const fresh = await complete(position.character, { triggerKind: 3 });
+          if (prefix === "ftl") {
+            assert.equal(refined, null);
+            assert.deepEqual(fresh.items, []);
+            continue;
+          }
+          assert.ok(fresh.items.length, `Server must return members for ${name}.${prefix}`);
+          assert.deepEqual(refined, fresh.items, `${name}.${prefix}`);
+          if (name === "math" && prefix === "sqr") {
+            const direct = await complete(position.character, { triggerKind: 1 });
+            assert.deepEqual(
+              adapter.prepareMemberCompletions(direct.items, {
+                session,
+                uri,
+                position,
+                prefix,
+              }),
+              { detailsAreInformational: true },
+            );
+            assert.deepEqual(direct.items, refined);
+            assert.deepEqual(
+              refined.map((item) => item.label),
+              ["isqrt", "sqrt"],
+            );
+            const item = refined.find(({ label }) => label === "sqrt");
+            const { documentation, ...resolved } = await client.request(
+              "completionItem/resolve",
+              item,
+            );
+            assert.ok(documentation?.value.includes("sqrt"));
+            assert.deepEqual(resolved, item);
+          }
+        }
+        assert.deepEqual(base.items, original);
+      }
+      await check("math", "import math\nvalue = math.", ["s", "sq", "sqr", "SQR", "ftl"]);
+      await check(
+        "instance",
+        [
+          "class Example:",
+          "    square = 1",
+          "    _square = 2",
+          "    def my_square(self): pass",
+          "    def __square__(self): pass",
+          "value = Example().",
+        ].join("\n"),
+        ["squ"],
+      );
+      await check("enum", "from enum import Enum\nclass E(Enum):\n    SQRT = 1\nvalue = E.", [
+        "sq",
+      ]);
+    },
   );
 
   it(

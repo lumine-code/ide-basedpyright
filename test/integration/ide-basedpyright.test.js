@@ -265,6 +265,92 @@ describe("ide-basedpyright server resolution", () => {
   });
 });
 
+describe("ide-basedpyright member refinement", () => {
+  const uri = require("node:url").pathToFileURL(path.join(specDirectory, "example.py")).href;
+  const position = { line: 3, character: 5 };
+  const serverInfo = { name: "basedpyright", version: "1.40.3" };
+  const member = (label) => ({
+    label,
+    kind: 3,
+    sortText: `12.9999.${label}`,
+    data: { uri, position: { line: 3, character: 5 }, symbolLabel: label },
+  });
+  let adapter, session, disposable;
+  beforeEach(async () => {
+    ({ adapter, disposable } = register());
+    session = { launch: await resolveServer(""), serverInfo, state: "running" };
+  });
+  afterEach(() => disposable.dispose());
+  const prepare = (items, overrides = {}) =>
+    adapter.prepareMemberCompletions(items, { session, uri, position, prefix: "", ...overrides });
+
+  it("trusts only the exact bundled launch and supported server version", async () => {
+    const items = [member("sqrt")];
+    assert.equal(prepare(items).refine("sqr")[0].label, "sqrt");
+    const modulePath = require.resolve("basedpyright/dist/pyright-langserver.js");
+    for (const change of [
+      { launch: { ...session.launch } },
+      { launch: await resolveServer(modulePath) },
+      { launch: await resolveServer("", { modulePath, version: serverInfo.version }) },
+      { state: "stopped" },
+      { serverInfo: undefined },
+      { serverInfo: { ...serverInfo, version: "1.40.4" } },
+      { serverInfo: { ...serverInfo, name: "pyright" } },
+    ])
+      assert.equal(prepare(items, { session: { ...session, ...change } }), null);
+  });
+
+  it("refines the prepared dot list repeatedly without retaining stale resolve data", () => {
+    const original = member("sqrt");
+    const { refine } = prepare([original, member("square")]);
+    original.label = "changed";
+    original.data.symbolLabel = "changed";
+    assert.equal(refine("sqr"), null, "The server decides a potentially fuzzy match");
+    assert.equal(refine(""), null);
+    assert.equal(refine("š"), null);
+    const first = refine("squ");
+    first[0].data.position.character = 100;
+    const next = refine("SQ");
+    assert.deepEqual(
+      next.map(({ label }) => label),
+      ["sqrt", "square"],
+    );
+    assert.deepEqual(
+      next.map(({ data }) => data.symbolLabel),
+      ["sqrt", "square"],
+    );
+    assert.deepEqual(
+      next.map(({ data }) => data.position.character),
+      [7, 7],
+    );
+    assert.ok(next[0].data.position !== next[1].data.position);
+  });
+
+  it("declines the entire list for ambiguous labels, edits or unrecognized server data", () => {
+    const other = member("isqrt");
+    for (const unsafe of [
+      member("sqrt"),
+      member("šqrt"),
+      { ...other, sortText: "07.0001.isqrt" },
+      { ...other, kind: 15 },
+      { ...other, insertTextFormat: 2, insertText: "isqrt($1)" },
+      { ...other, textEdit: { newText: "isqrt" } },
+      { ...other, additionalTextEdits: [{ newText: "import math" }] },
+      { ...other, commitCharacters: ["("] },
+      { ...other, command: { command: "server.action" } },
+      ...[
+        { uri: uri + ".other" },
+        { position: { line: 3, character: 6 } },
+        { symbolLabel: "alias" },
+        { moduleUri: uri },
+        { autoImportText: "from math import isqrt" },
+        { unknown: true },
+      ].map((change) => ({ ...other, data: { ...other.data, ...change } })),
+    ])
+      assert.equal(prepare([member("sqrt"), unsafe]), null);
+  });
+});
+
 describe("ide-basedpyright adapter", () => {
   let adapter;
   let disposable;
