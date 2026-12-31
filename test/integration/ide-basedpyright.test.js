@@ -231,12 +231,14 @@ describe("ide-basedpyright server resolution", () => {
     assert.equal(launch.pullsInitialSettings, true);
     assert.equal(launch.command, process.execPath);
     assert.equal(fs.existsSync(launch.args[0]), true);
+    assert.equal(launch.args[0], require.resolve("../../lib/bundled-server"));
     assert.match(launch.args[2], /^--cancellationReceive=file:[0-9a-f]{42}$/);
     assert.equal(launch.env.ELECTRON_RUN_AS_NODE, "1");
   });
 
   it("keeps the initial settings notification for configured servers", async () => {
     const launch = await resolveServer(require.resolve("basedpyright/dist/pyright-langserver.js"));
+    assert.equal(launch.args[0], require.resolve("basedpyright/dist/pyright-langserver.js"));
     assert.notEqual(launch.pullsInitialSettings, true);
   });
 

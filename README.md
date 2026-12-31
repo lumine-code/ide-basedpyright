@@ -26,6 +26,10 @@ To install `ide-basedpyright` search for it in the Install pane of the Lumine se
 
 Install `ide` first.
 
+## Interpreter discovery
+
+Bundled Basedpyright 1.40.3 queries the Python import path twice during the same synchronous startup step. Partial stub discovery and library watching can use the same answer. The bundled launcher supplies a private process interface to that server module while loading it. It recognizes the pinned path query by its exact script digest and reuses a valid answer once for the same interpreter, working directory and arguments. The answer expires at the next microtask. The version check, background analysis, configured servers and managed installations keep their own probes.
+
 ## Services
 
 - `ide`: consumed to register the Basedpyright adapter with the editor's language-server client.
